@@ -75,31 +75,6 @@ The pipeline runs automatically in five phases:
 
 A full run log is saved to `outputs/run.log`.
 
----
-
-## Outputs
-
-All files are written to `outputs/`:
-
-| File | Description |
-|------|-------------|
-| `eda_statistics.xlsx` | Descriptive statistics for both datasets |
-| `kernel_comparison.xlsx` | CV results for 5 GPR kernel candidates |
-| `results_main.xlsx` | Raw per-seed per-iteration metrics (batch=1) |
-| `summary_main.xlsx` | Mean ± std aggregated across 20 seeds |
-| `wilcoxon_tests.xlsx` | Pairwise Wilcoxon p-values (final R²) |
-| `results_all_batches.xlsx` | Raw results for all batch sizes |
-| `learning_curves_validation.pdf` | Figure 6 — learning curves, validation set |
-| `learning_curves_test.pdf` | Learning curves, test set |
-| `batch_comparison_validation.pdf` | Figure 7 — batch size comparison |
-| `pca_tsne_queried.pdf` | Figure 8 — PCA & t-SNE of queried samples |
-| `shap_beeswarm.pdf` | Figure 12 — SHAP beeswarm |
-| `shap_bar.pdf` | Mean \|SHAP\| feature ranking |
-| `shap_dependence.pdf` | SHAP dependence plots — top 4 features |
-| `shap_waterfall.pdf` | SHAP waterfall for a representative sample |
-| `pdp_ice.pdf` | Figure 13 — PDP with ICE curves |
-| `gpr_uncertainty_final_model.pkl` | Serialised final GPR model |
-| `run.log` | Full timestamped log of the run |
 
 ---
 
