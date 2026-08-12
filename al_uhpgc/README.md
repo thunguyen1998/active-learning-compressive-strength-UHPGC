@@ -73,9 +73,9 @@ runs with no additional data.
 │   └── plotting.py                # figure-drawing code (Table 1/2 stats + Fig. 4-12)
 ├── run_all.py                     # orchestrates the pipeline (Tables 1/2/4/5, Figures 4-16)
 ├── requirements.txt
-└── outputs/                       # created on first run
-    ├── figures/                   # PNG (+ fig15/ subfolder of per-feature PDFs)
-    └── tables/                    # XLSX (Tables 1, 2, 4, 5 only)
+└── outputs/                     
+    ├── figures/                  
+    └── tables/                  
 ```
 
 ## Quick start
