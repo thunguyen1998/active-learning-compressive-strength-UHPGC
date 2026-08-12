@@ -123,6 +123,3 @@ python run_all.py --seeds 10 --restarts 2
 * **Interpretation**: SHAP + PDP/ICE on the Uncertainty-strategy model
   (batch k=1) at the 5th query iteration, as used in the manuscript.
 
-## Citation
-
-If you use this code, please cite the original manuscript above.
