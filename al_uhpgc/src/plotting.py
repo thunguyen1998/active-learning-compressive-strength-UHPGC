@@ -1,443 +1,340 @@
-"""
-All plotting functions.
-
-Figures produced
-----------------
-1.  plot_learning_curves()    — 2×2 grid, 4 metrics, Validation set
-                                matching Image 1 of the paper
-2.  plot_batch_comparison()   — 2×2 grid, 4 metrics, Uncertainty & Greedy Y
-                                matching Image 2 of the paper
-3.  plot_pca_tsne()           — PCA & t-SNE of queried samples
-4.  plot_shap()               — SHAP beeswarm, bar, dependence, waterfall
-5.  plot_pdp()                — PDP + ICE curves
-
-Visual style
-------------
-* Markers on every data point (matching the paper figures)
-* Shaded band = mean ± 1 std across 20 seeds
-* Times New Roman serif font, 400 dpi PDF
-* Axes: no top/right spine; light grid
-"""
-
 import os
-import logging
-
 import numpy as np
 import pandas as pd
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
 import matplotlib as mpl
-import matplotlib.ticker as mticker
-
+import seaborn as sns
 from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
-from sklearn.inspection import partial_dependence
-import shap
 
-from config import (
-    FEATURES, OUT_DIR, COLORS, LABELS, MARKERS,
-    STRATEGIES, BATCH_SIZES, N_SEEDS,
-)
+from . import config as cfg
 
-logger = logging.getLogger(__name__)
+mpl.rcParams["font.family"] = "serif"
+mpl.rcParams["font.serif"] = ["Times New Roman", "DejaVu Serif"]
+sns.set_theme(style="ticks", font="serif")
 
-mpl.rcParams["font.family"]        = "serif"
-mpl.rcParams["font.serif"]         = ["Times New Roman", "DejaVu Serif"]
-mpl.rcParams["axes.titleweight"]   = "bold"
-mpl.rcParams["axes.titlesize"]     = 12
-mpl.rcParams["axes.labelsize"]     = 10
-mpl.rcParams["xtick.labelsize"]    = 9
-mpl.rcParams["ytick.labelsize"]    = 9
-mpl.rcParams["legend.fontsize"]    = 9
-mpl.rcParams["legend.framealpha"] = 0.85
-
-_SHAP_NSAMPLES = 300
-
-# Batch colours matching Image 2
-_BATCH_COLORS = {
-    1:  "#1f77b4",
-    2:  "#ff7f0e",
-    3:  "#2ca02c",
-    5:  "#d62728",
-    10: "#9467bd",
-}
+R2_TITLE = "R\u00b2"  # "R²"
 
 
-# ── helpers ────────────────────────────────────────────────────────────────────
-
-def _style_ax(ax):
-    """Remove top/right spines, add light grid — applied to every subplot."""
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.grid(True, alpha=0.3, linewidth=0.7, linestyle="-")
-    ax.set_axisbelow(True)
+def _save(fig, name):
+    path = os.path.join(cfg.FIG_DIR, f"{name}.png")
+    fig.savefig(path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[SAVED FIGURE] {path}")
 
 
-def _save(save_dir: str, filename: str) -> None:
-    path = os.path.join(save_dir, filename)
-    plt.savefig(path, dpi=400, bbox_inches="tight")
-    plt.close()
-    logger.info("Saved %s", path)
-    print(f"[SAVED] {path}")
+# --------------------------------------------------------------------------
+# Table 1 / Table 2: descriptive statistics
+# --------------------------------------------------------------------------
+def descriptive_stats_table(X, y, feature_names, target_name="CS"):
+    from scipy.stats import skew
+    df = pd.DataFrame(X, columns=feature_names)
+    df[target_name] = y
+    rows = []
+    for col in df.columns:
+        v = df[col].values
+        rows.append({
+            "Feature": col, "Min": np.min(v), "Max": np.max(v),
+            "Mean": np.mean(v), "Std Dev": np.std(v, ddof=1), "Skewness": skew(v),
+        })
+    return pd.DataFrame(rows)
 
 
-# ── 1. Learning curves (Image 1) ───────────────────────────────────────────────
+# --------------------------------------------------------------------------
+# Fig. 4: comparative distributions (secondary vs experimental)
+# --------------------------------------------------------------------------
+def plot_fig4_distributions(X_sec, y_sec, X_org, y_org, feature_names, plot_features=None):
+    plot_features = plot_features or ["FA", "GGBS", "SF", "Fib", "SS", "SH"]
+    idx_map = {f: i for i, f in enumerate(feature_names)}
 
-def plot_learning_curves(
-    summary:    pd.DataFrame,
-    batch_size: int = 1,
-    split:      str = "Validation",
-    save_dir:   str = OUT_DIR,
-) -> None:
-    """
-    2×2 grid of learning curves matching Image 1 of the paper.
-
-    Panels (top-left → bottom-right): R², MAE, RMSE, MAPE
-    One coloured line per strategy, with marker on every data point
-    and shaded ±1 std band across 20 seeds.
-
-    Parameters
-    ----------
-    summary    : output of aggregation.summarise()
-    batch_size : which batch-size experiment to plot (default 1)
-    split      : "Validation" (default) or "Test"
-    """
-    metric_cfg = [
-        # (column, y-label, panel title)
-        ("R2",   r"$R^2$",     f"R2 - {split} Set"),
-        ("MAE",  "MAE",        f"MAE - {split} Set"),
-        ("RMSE", "RMSE",       f"RMSE - {split} Set"),
-        ("MAPE", "MAPE",       f"MAPE - {split} Set"),
-    ]
-
-    sub = summary[
-        (summary["BatchSize"] == batch_size) &
-        (summary["Split"]     == split)
-    ]
-
-    fig, axes = plt.subplots(2, 2, figsize=(12, 9))
+    fig, axes = plt.subplots(2, 4, figsize=(16, 7))
     axes = axes.flatten()
 
-    for ax, (metric, ylabel, title) in zip(axes, metric_cfg):
-        for strategy in STRATEGIES:
-            d = sub[sub["Strategy"] == strategy].sort_values("Iter")
-            if d.empty:
+    for i, feat in enumerate(plot_features):
+        ax = axes[i]
+        j = idx_map[feat]
+        ax.scatter(X_sec[:, j], y_sec, s=10, alpha=0.5, color="#4c72b0", label="Secondary Data")
+        ax.scatter(X_org[:, j], y_org, s=10, alpha=0.5, color="#dd8452", label="Experimental Data")
+        ax.set_xlabel(feat)
+        ax.set_ylabel("CS")
+
+    ax_density = axes[6]
+    sns.kdeplot(y_sec, ax=ax_density, fill=True, color="#4c72b0", alpha=0.4, label="Secondary Data")
+    sns.kdeplot(y_org, ax=ax_density, fill=True, color="#dd8452", alpha=0.4, label="Experimental Data")
+    ax_density.set_xlabel("CS")
+    ax_density.set_ylabel("Density")
+    ax_density.legend(title="Dataset", fontsize=8)
+
+    # 8th panel: standalone, larger legend (no axes/ticks), matching the
+    # reference figure's dedicated legend box.
+    axes[7].axis("off")
+    handles, labels = axes[0].get_legend_handles_labels()
+    axes[7].legend(handles, labels, title="Dataset", loc="center",
+                    fontsize=11, title_fontsize=12, frameon=True, markerscale=2)
+
+    fig.tight_layout()
+    _save(fig, "fig04_distributions_secondary_vs_experimental")
+
+
+# --------------------------------------------------------------------------
+# Fig. 5 / Fig. 6: learning curves on the validation set
+# --------------------------------------------------------------------------
+def plot_learning_curve(df_metrics, split, mode, fname, title=None):
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+    sub_all = df_metrics[(df_metrics["Split"] == split) & (df_metrics["Mode"] == mode)]
+
+    for ax, metric, ylabel in zip(axes, ["R2", "RMSE"], [R2_TITLE, "RMSE (MPa)"]):
+        for strategy in cfg.STRATEGIES:
+            sub = sub_all[sub_all["Strategy"] == strategy]
+            if sub.empty:
                 continue
-
-            x   = d["Iter"].values
-            mu  = d[f"{metric}_mean"].values
-            sig = d[f"{metric}_std"].values
-            c   = COLORS[strategy]
-            mk  = MARKERS[strategy]
-
-            # Line + marker on every point (matching paper style)
-            ax.plot(
-                x, mu,
-                color=c, marker=mk, markersize=5,
-                linewidth=1.8, markevery=1,
-                label=LABELS[strategy], zorder=3,
-            )
-            ax.fill_between(
-                x, mu - sig, mu + sig,
-                color=c, alpha=0.18, zorder=2,
-            )
-
-        ax.set_title(title)
+            g = sub.groupby("Samples")[metric]
+            samples = sorted(g.groups.keys())
+            means = np.array([g.get_group(s).mean() for s in samples])
+            mins = np.array([g.get_group(s).min() for s in samples])
+            maxs = np.array([g.get_group(s).max() for s in samples])
+            color = cfg.STRAT_COLORS[strategy]
+            ax.plot(samples, means, marker="o", markersize=4, linewidth=2,
+                     color=color, label=cfg.STRAT_LABELS[strategy])
+            ax.fill_between(samples, mins, maxs, color=color, alpha=0.15)
         ax.set_xlabel("Number of samples")
         ax.set_ylabel(ylabel)
-        ax.legend(loc="best")
-        _style_ax(ax)
-
-    fig.suptitle(
-        f"Learning Curves — {split} Set  (mean ± std, {N_SEEDS} seeds)",
-        fontsize=13, fontweight="bold", y=1.01,
-    )
-    plt.tight_layout()
-    _save(save_dir, f"learning_curves_{split.lower()}.pdf")
+        if metric == "R2":
+            ax.set_ylim(0, 1)
+        ax.set_title(f"{ylabel} \u2014 {split} Set", fontweight="bold")
+        ax.legend(fontsize=9, loc="best")
+        ax.grid(alpha=0.3)
 
 
-# ── 2. Batch comparison (Image 2) ─────────────────────────────────────────────
+    fig.tight_layout()
+    _save(fig, fname)
 
-def plot_batch_comparison(
-    summary:  pd.DataFrame,
-    split:    str = "Validation",
-    save_dir: str = OUT_DIR,
-) -> None:
-    """
-    2×2 grid of R², MAE, RMSE, MAPE for Uncertainty AND Greedy Y,
-    one coloured line per batch size — matching Image 2 of the paper.
 
-    Two separate PDF files are produced:
-      batch_comparison_uncertainty_<split>.pdf
-      batch_comparison_greedyy_<split>.pdf
+# --------------------------------------------------------------------------
+# Fig. 7: R2/RMSE bar chart at 5/15/30 queries (with-secondary, validation)
+# --------------------------------------------------------------------------
+def plot_fig7_bar_comparison(df_metrics):
+    sub_all = df_metrics[(df_metrics["Split"] == "Validation") & (df_metrics["Mode"] == "with_secondary")]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    titles = [R2_TITLE, "RMSE"]
 
-    Each file has a 2×2 panel layout (R², MAE, RMSE, MAPE).
-    """
-    metric_cfg = [
-        ("R2",   r"$R^2$", "R2"),
-        ("MAE",  "MAE",    "MAE"),
-        ("RMSE", "RMSE",   "RMSE"),
-        ("MAPE", "MAPE",   "MAPE"),
-    ]
+    for ax, metric, title in zip(axes, ["R2", "RMSE"], titles):
+        width = 0.25
+        x = np.arange(len(cfg.STRATEGIES))
+        shades = ["#2f2f2f", "#7f7f7f", "#c7c7c7"]
+        for k, n_q in enumerate(cfg.PRINT_AT):
+            vals, errs = [], []
+            for strategy in cfg.STRATEGIES:
+                sub = sub_all[(sub_all["Strategy"] == strategy) & (sub_all["Samples"] == n_q)]
+                vals.append(sub[metric].mean())
+                errs.append(sub[metric].std(ddof=1) if len(sub) > 1 else 0.0)
+            bars = ax.bar(x + (k - 1) * width, vals, width, yerr=errs, capsize=3,
+                           color=shades[k], label=f"{n_q}")
+            for b, v in zip(bars, vals):
+                ax.text(b.get_x() + b.get_width() / 2, b.get_height(), f"{v:.2f}",
+                        ha="center", va="bottom", fontsize=7)
+        ax.set_xticks(x)
+        ax.set_xticklabels([cfg.STRAT_LABELS[s] for s in cfg.STRATEGIES])
+        ax.set_title(title, fontweight="bold")
+        ax.grid(alpha=0.3, axis="y")
 
-    for strategy in ["uncertainty", "greedy_y"]:
-        fig, axes = plt.subplots(2, 2, figsize=(12, 9))
-        axes = axes.flatten()
+    # Legend (with its title) appears once, on the RMSE panel only.
+    axes[1].legend(title="Number of experimental samples", fontsize=8, loc="upper left")
 
-        for ax, (metric, ylabel, title) in zip(axes, metric_cfg):
-            for bs in BATCH_SIZES:
-                d = summary[
-                    (summary["Strategy"]  == strategy) &
-                    (summary["BatchSize"] == bs) &
-                    (summary["Split"]     == split)
-                ].sort_values("Iter")
+    fig.tight_layout()
+    _save(fig, "fig07_r2_rmse_5_15_30_queries")
 
-                if d.empty:
+
+# --------------------------------------------------------------------------
+# Fig. 8: rank-biserial effect sizes
+# --------------------------------------------------------------------------
+def plot_fig8_effect_sizes(df_table4):
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    titles = [R2_TITLE, "RMSE"]
+
+    for ax, metric, title in zip(axes, ["R2", "RMSE"], titles):
+        sub = df_table4[df_table4["Metric"] == metric].copy()
+        labels = [f"{r['Model 1']}  vs  {r['Model 2']}" for _, r in sub.iterrows()]
+        colors = ["#2ca02c" if s == "Yes" else "#b0b0b0" for s in sub["Significant"]]
+        y_pos = np.arange(len(sub))
+        ax.barh(y_pos, sub["r"], color=colors)
+        for yp, r, sig in zip(y_pos, sub["r"], sub["Significant"]):
+            marker = "*" if sig == "Yes" else ""
+            ax.text(r + (0.02 if r >= 0 else -0.02), yp, f"{r:.3f}{marker}",
+                     va="center", ha="left" if r >= 0 else "right", fontsize=8)
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels(labels, fontsize=8)
+        ax.axvline(0, color="k", linewidth=0.8)
+
+
+        from matplotlib.transforms import blended_transform_factory
+        trans = blended_transform_factory(ax.transData, ax.transAxes)
+        for lvl in (0.1, 0.2, 0.3, 0.4):
+            ax.axvline(lvl, color="gray", linestyle=":", linewidth=0.8, alpha=0.7)
+        ax.text(0.18, 0.99, "Small", transform=trans, fontsize=8, style="italic",
+                color="gray", rotation=90, va="top", ha="center")
+        ax.text(0.28, 0.99, "Medium", transform=trans, fontsize=8, style="italic",
+                color="gray", rotation=90, va="top", ha="center")
+        ax.text(0.38, 0.99, "Large", transform=trans, fontsize=8, style="italic",
+                color="gray", rotation=90, va="top", ha="center")
+
+        ax.set_xlim(-1.1, 1.1)
+        ax.set_xlabel("Rank-Biserial $r$")
+        ax.set_title(title, fontweight="bold")
+        ax.grid(alpha=0.3, axis="x")
+
+    sig_patch = mpatches.Patch(color="#2ca02c", label="Significant ($p$ < 0.05)")
+    ns_patch = mpatches.Patch(color="#b0b0b0", label="Not significant")
+    fig.legend(handles=[sig_patch, ns_patch], loc="lower center", ncol=2,
+               fontsize=10, frameon=False, bbox_to_anchor=(0.5, -0.05))
+
+    fig.tight_layout(rect=[0, 0.04, 1, 1])
+    _save(fig, "fig08_rank_biserial_effect_sizes")
+
+
+# --------------------------------------------------------------------------
+# Fig. 9: PCA / t-SNE of first 5 queried samples per strategy
+# --------------------------------------------------------------------------
+def plot_fig9_pca_tsne(case_results, n_show=5):
+    fig, axes = plt.subplots(2, len(cfg.STRATEGIES), figsize=(4 * len(cfg.STRATEGIES), 7))
+
+    for col, strategy in enumerate(cfg.STRATEGIES):
+        res = case_results[strategy]
+        X_pool = res["X_pool"]
+        sel = res["selected_indices"][:n_show]
+
+        pca = PCA(n_components=2, random_state=cfg.RANDOM_STATE_MISC)
+        pcs = pca.fit_transform(X_pool)
+        n_tsne = len(X_pool)
+        perpl = max(5, min(30, n_tsne - 1))
+        tsne = TSNE(n_components=2, random_state=cfg.RANDOM_STATE_MISC, perplexity=perpl, init="pca")
+        ts = tsne.fit_transform(X_pool)
+
+        for row, coords, ylabel in [(0, pcs, "PCA\nPC2"), (1, ts, "t-SNE\nt-SNE 2")]:
+            ax = axes[row, col]
+            ax.scatter(coords[:, 0], coords[:, 1], s=15, color="lightgray", label="Pool")
+            cmap = plt.cm.autumn_r
+            for k, gidx in enumerate(sel):
+                pos = np.where(np.arange(len(X_pool)) == gidx)[0]
+                if len(pos) == 0:
                     continue
-
-                x   = d["Iter"].values
-                mu  = d[f"{metric}_mean"].values
-                sig = d[f"{metric}_std"].values
-                c   = _BATCH_COLORS.get(bs, "gray")
-
-                ax.plot(
-                    x, mu,
-                    color=c, marker="o", markersize=5,
-                    linewidth=1.8, markevery=1,
-                    label=f"Batch = {bs}", zorder=3,
-                )
-                ax.fill_between(
-                    x, mu - sig, mu + sig,
-                    color=c, alpha=0.15, zorder=2,
-                )
-
-            ax.set_title(title)
-            ax.set_xlabel("Number of Samples")
-            ax.set_ylabel(ylabel)
-
-            # 2-column legend matching Image 2
-            ax.legend(
-                ncol=2, loc="best",
-                columnspacing=0.8, handlelength=1.5,
-            )
-            _style_ax(ax)
-
-        strat_label = LABELS[strategy]
-        fig.suptitle(
-            f"{strat_label} — Batch Size Comparison  "
-            f"(mean ± std, {N_SEEDS} seeds, {split} Set)",
-            fontsize=13, fontweight="bold", y=1.01,
-        )
-        plt.tight_layout()
-        fname = f"batch_comparison_{strategy}_{split.lower()}.pdf"
-        _save(save_dir, fname)
-
-
-# ── 3. PCA & t-SNE ────────────────────────────────────────────────────────────
-
-def plot_pca_tsne(
-    X_pool_raw:           np.ndarray,
-    queried_per_strategy: dict,
-    n_show:               int = 5,
-    save_dir:             str = OUT_DIR,
-) -> None:
-    """
-    PCA (top row) and t-SNE (bottom row) for the first n_show queried samples.
-
-    X_pool_raw : raw (unscaled) pool feature matrix for physical-space distances.
-    queried_per_strategy : {strategy: [pool_idx_iter1, …]}
-    """
-    iter_colors = {
-        1: "#f5c542", 2: "#f5a623", 3: "#e05c00",
-        4: "#c0392b", 5: "#7b0000",
-    }
-
-    pca  = PCA(n_components=2, random_state=0).fit(X_pool_raw)
-    tsne = TSNE(
-        n_components=2, random_state=0,
-        perplexity=min(30, len(X_pool_raw) - 1),
-    )
-    X_pca  = pca.transform(X_pool_raw)
-    X_tsne = tsne.fit_transform(X_pool_raw)
-
-    fig, axes = plt.subplots(2, len(STRATEGIES),
-                             figsize=(4 * len(STRATEGIES), 8))
-
-    for col, strategy in enumerate(STRATEGIES):
-        queried = queried_per_strategy.get(strategy, [])[:n_show]
-
-        for row, (X_2d, xlabel, ylabel) in enumerate([
-            (X_pca,  "PC 1",    "PC 2"),
-            (X_tsne, "t-SNE 1", "t-SNE 2"),
-        ]):
-            ax = axes[row][col]
-            ax.scatter(X_2d[:, 0], X_2d[:, 1],
-                       c="lightgray", s=18, alpha=0.5, zorder=1)
-            for rank, idx in enumerate(queried, start=1):
-                ax.scatter(X_2d[idx, 0], X_2d[idx, 1],
-                           c=iter_colors.get(rank, "#333"), s=80, zorder=3,
-                           label=f"Iter {rank}" if col == 0 else "")
+                ax.scatter(coords[pos, 0], coords[pos, 1], s=60,
+                           color=cmap((k + 1) / n_show), edgecolor="k",
+                           label=f"Iter {k + 1}")
             if row == 0:
-                ax.set_title(LABELS[strategy])
-            ax.set_xlabel(xlabel)
-            ax.set_ylabel(ylabel)
-            _style_ax(ax)
+                ax.set_title(cfg.STRAT_LABELS[strategy], fontweight="bold")
+                ax.set_xlabel("PC1")
+            else:
+                ax.set_xlabel("t-SNE 1")
+            if col == 0:
+                ax.set_ylabel(ylabel)
+            if col == len(cfg.STRATEGIES) - 1:
+                ax.legend(fontsize=6, loc="upper right")
 
-    handles = [
-        plt.Line2D([0], [0], marker="o", color="w",
-                   markerfacecolor=iter_colors[i], markersize=8,
-                   label=f"Iter {i}")
-        for i in range(1, n_show + 1)
-    ] + [plt.Line2D([0], [0], marker="o", color="w",
-                    markerfacecolor="lightgray", markersize=8, label="Pool")]
-    fig.legend(handles=handles, loc="lower center",
-               ncol=n_show + 1, fontsize=9, bbox_to_anchor=(0.5, -0.02))
-
-    plt.suptitle("PCA and t-SNE — First 5 Queried Samples per Strategy",
-                 fontsize=13, fontweight="bold", y=1.01)
-    plt.tight_layout()
-    _save(save_dir, "pca_tsne_queried.pdf")
+    # No figure-level suptitle, matching the reference figure.
+    fig.tight_layout()
+    _save(fig, "fig09_pca_tsne_first5_queries")
 
 
-# ── 4. SHAP ───────────────────────────────────────────────────────────────────
+# --------------------------------------------------------------------------
+# Fig. 10: sample selection behavior (query order + CS distribution)
+# --------------------------------------------------------------------------
+def plot_fig10_selection_behavior(case_results, n_show=5):
+    strategies_shown = ["uncertainty", "greedy_x", "greedy_y"]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
 
-def plot_shap(
-    model,
-    X_train:       np.ndarray,
-    scaler,
-    feature_names: list = FEATURES,
-    save_dir:      str  = OUT_DIR,
-) -> None:
-    """
-    Four SHAP figures: beeswarm, bar, dependence (top-4), waterfall (median sample).
-    X_train must be in StandardScaler space (same as training).
-    scaler is used to inverse-transform feature values for axis labels.
-    """
-    print(f"Computing SHAP values (nsamples={_SHAP_NSAMPLES}) …")
-    background = shap.kmeans(X_train, min(10, len(X_train)))
-    explainer  = shap.KernelExplainer(model.predict, background)
-    shap_vals  = explainer.shap_values(X_train, nsamples=_SHAP_NSAMPLES)
+    ax = axes[0]
+    pool_cs = case_results["uncertainty"]["y_pool"]
+    ax.scatter(pool_cs, np.zeros_like(pool_cs) - 1, color="lightgray", s=25, label="Pool", zorder=1)
 
-    # (a) Beeswarm
-    plt.figure(figsize=(8, 6))
-    shap.summary_plot(shap_vals, X_train, feature_names=feature_names,
-                      show=False, plot_type="dot")
-    plt.xlabel("SHAP value (impact on model output)")
-    plt.title("SHAP Beeswarm — Feature Importance", fontweight="bold")
-    plt.tight_layout()
-    _save(save_dir, "shap_beeswarm.pdf")
-
-    # (b) Bar
-    plt.figure(figsize=(7, 5))
-    shap.summary_plot(shap_vals, X_train, feature_names=feature_names,
-                      show=False, plot_type="bar")
-    plt.title("Mean |SHAP| — Global Feature Ranking", fontweight="bold")
-    plt.tight_layout()
-    _save(save_dir, "shap_bar.pdf")
-
-    # (c) Dependence — top-4 features
-    mean_abs   = np.abs(shap_vals).mean(axis=0)
-    top4_idx   = np.argsort(mean_abs)[::-1][:4]
-    X_original = scaler.inverse_transform(X_train)
-
-    fig, axes = plt.subplots(2, 2, figsize=(11, 9))
-    for ax, fi in zip(axes.flatten(), top4_idx):
-        ax.scatter(X_original[:, fi], shap_vals[:, fi],
-                   c=X_original[:, fi], cmap="coolwarm",
-                   alpha=0.7, s=30, edgecolors="none")
-        ax.axhline(0, color="gray", linewidth=0.8, linestyle="--")
-        ax.set_xlabel(feature_names[fi])
-        ax.set_ylabel("SHAP value")
-        ax.set_title(f"Dependence: {feature_names[fi]}", fontweight="bold")
-        _style_ax(ax)
-    plt.suptitle("SHAP Dependence Plots — Top 4 Features",
-                 fontsize=13, fontweight="bold", y=1.01)
-    plt.tight_layout()
-    _save(save_dir, "shap_dependence.pdf")
-
-    # (d) Waterfall — sample with median predicted CS
-    y_pred  = model.predict(X_train)
-    med_idx = int(np.argmin(np.abs(y_pred - np.median(y_pred))))
-    exp_val = float(explainer.expected_value)
-    sv      = shap_vals[med_idx]
-    order   = np.argsort(np.abs(sv))[::-1]
-    cumulative = [exp_val]
-    for i in order:
-        cumulative.append(cumulative[-1] + sv[i])
-
-    fig, ax = plt.subplots(figsize=(8, 6))
-    for rank, fi in enumerate(order):
-        val   = sv[fi]
-        color = "#d62728" if val > 0 else "#1f77b4"
-        ax.barh(rank, val, left=cumulative[rank], color=color, alpha=0.85)
-        ax.text(
-            cumulative[rank] + val + (0.2 if val > 0 else -0.2), rank,
-            f"{val:+.2f}", va="center",
-            ha="left" if val > 0 else "right", fontsize=8,
-        )
-    ax.set_yticks(range(len(order)))
-    ax.set_yticklabels([feature_names[i] for i in order])
-    ax.axvline(exp_val, color="black", linewidth=1.2, linestyle="--",
-               label=f"Base = {exp_val:.2f}")
+    for row, strategy in enumerate(strategies_shown):
+        res = case_results[strategy]
+        sel = res["selected_indices"][:n_show]
+        cs_vals = res["y_pool"][sel]
+        color = cfg.STRAT_COLORS[strategy]
+        ax.scatter(cs_vals, [row] * len(cs_vals), color=color, s=60, zorder=2,
+                   label=cfg.STRAT_LABELS[strategy])
+        for k, v in enumerate(cs_vals):
+            ax.annotate(str(k + 1), (v, row), textcoords="offset points",
+                        xytext=(0, 6), fontsize=8, ha="center", color=color, fontweight="bold")
+    ax.set_yticks(range(len(strategies_shown)))
+    ax.set_yticklabels([cfg.STRAT_LABELS[s] for s in strategies_shown])
     ax.set_xlabel("CS (MPa)")
-    ax.set_title(
-        f"SHAP Waterfall — Median Sample (pred={y_pred[med_idx]:.1f} MPa)",
-        fontweight="bold",
-    )
-    ax.legend(fontsize=8, loc="lower right")
-    _style_ax(ax)
-    plt.tight_layout()
-    _save(save_dir, "shap_waterfall.pdf")
+    # Kept exactly as in the reference figure caption, including its
+    # unbalanced closing parenthesis.
+    ax.set_title("(a) Query order of the selected samples)", fontweight="bold")
+    ax.legend(fontsize=8, loc="upper right")
+
+    ax2 = axes[1]
+    box_data = [pool_cs]
+    box_labels = ["Pool"]
+    box_colors = ["lightgray"]
+    for strategy in strategies_shown:
+        res = case_results[strategy]
+        sel = res["selected_indices"][:n_show]
+        box_data.append(res["y_pool"][sel])
+        box_labels.append(cfg.STRAT_LABELS[strategy])
+        box_colors.append(cfg.STRAT_COLORS[strategy])
+
+    positions = np.arange(1, len(box_data) + 1)
 
 
-# ── 5. PDP + ICE ──────────────────────────────────────────────────────────────
+    parts = ax2.violinplot(box_data, positions=positions, showmeans=False,
+                            showmedians=False, showextrema=False, widths=0.8)
+    for pc, color in zip(parts["bodies"], box_colors):
+        pc.set_facecolor(color)
+        pc.set_alpha(0.55)
+        pc.set_edgecolor("black")
+        pc.set_linewidth(0.8)
 
-def plot_pdp(
-    model,
-    X_train:       np.ndarray,
-    scaler,
-    feature_names: list = FEATURES,
-    save_dir:      str  = OUT_DIR,
-) -> None:
-    """
-    PDP + ICE for every feature. X-axes inverse-transformed to original units.
-    ICE = thin gray lines; PDP = bold blue average.
-    """
-    n_cols = 5
-    n_rows = int(np.ceil(len(feature_names) / n_cols))
-    fig, axes = plt.subplots(n_rows, n_cols,
-                             figsize=(4 * n_cols, 3.5 * n_rows))
-    axes = axes.flatten()
+    bp = ax2.boxplot(box_data, positions=positions, widths=0.15, patch_artist=True,
+                      showfliers=True, medianprops={"color": "black", "linewidth": 1.5})
+    for patch in bp["boxes"]:
+        patch.set_facecolor("white")
+        patch.set_alpha(0.9)
 
-    for i, feat in enumerate(feature_names):
-        fi = feature_names.index(feat)
-        pd_result = partial_dependence(
-            model, X_train, features=[fi],
-            kind="both", grid_resolution=50,
-        )
-        grid_sc    = pd_result["grid_values"][0]
-        pdp_vals   = pd_result["average"][0]
-        ice_vals   = pd_result["individual"][0]
+    for i, data in enumerate(box_data):
+        med = np.median(data)
+        ax2.text(positions[i], med, f"{med:.1f}", ha="center", va="center", fontsize=8,
+                  bbox=dict(boxstyle="round", fc="white", alpha=0.8))
 
-        dummy = np.zeros((len(grid_sc), len(feature_names)))
-        dummy[:, fi] = grid_sc
-        grid_orig = scaler.inverse_transform(dummy)[:, fi]
+    ax2.set_xticks(positions)
+    ax2.set_xticklabels(box_labels)
+    ax2.set_ylabel("CS (MPa)")
+    ax2.set_title("(b) CS Distribution of the selected samples", fontweight="bold")
 
-        ax = axes[i]
-        for ice_row in ice_vals:
-            ax.plot(grid_orig, ice_row, color="gray", alpha=0.15, linewidth=0.6)
-        ax.plot(grid_orig, pdp_vals, color="#1f77b4", linewidth=2.2, label="PDP")
-        ax.set_xlabel(feat)
-        ax.set_ylabel("CS (MPa)")
-        ax.set_title(feat, fontweight="bold")
-        _style_ax(ax)
+    # No figure-level suptitle, matching the reference figure.
+    fig.tight_layout()
+    _save(fig, "fig10_sample_selection_behavior")
 
-    axes[0].legend(fontsize=8)
-    for j in range(len(feature_names), len(axes)):
-        axes[j].set_visible(False)
 
-    plt.suptitle("Partial Dependence Plots with ICE Curves",
-                 fontsize=14, fontweight="bold", y=1.01)
-    plt.tight_layout()
-    _save(save_dir, "pdp_ice.pdf")
+# --------------------------------------------------------------------------
+# Fig. 11 / Fig. 12: batch-size comparison
+# --------------------------------------------------------------------------
+def plot_batch_size_comparison(df_batch, strategy, fname, title=None):
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
+    sub_all = df_batch[(df_batch["Strategy"] == strategy) & (df_batch["Split"] == "Validation")]
+    cmap = plt.cm.tab10
+
+    for ax, metric, ylabel in zip(axes, ["R2", "RMSE"], [R2_TITLE, "RMSE"]):
+        for i, k in enumerate(cfg.BATCH_SIZES):
+            sub = sub_all[sub_all["BatchK"] == k]
+            if sub.empty:
+                continue
+            g = sub.groupby("Samples")[metric]
+            samples = sorted(g.groups.keys())
+            means = np.array([g.get_group(s).mean() for s in samples])
+            mins = np.array([g.get_group(s).min() for s in samples])
+            maxs = np.array([g.get_group(s).max() for s in samples])
+            color = cmap(i)
+            ax.plot(samples, means, marker="o", markersize=3, label=f"Batch = {k}", color=color)
+            ax.fill_between(samples, mins, maxs, color=color, alpha=0.15)
+        ax.set_xlabel("Number of samples")
+        ax.set_ylabel(ylabel)
+        ax.set_title(ylabel, fontweight="bold")
+        ax.legend(fontsize=8, ncol=2)
+        ax.grid(alpha=0.3)
+
+    fig.tight_layout()
+    _save(fig, fname)

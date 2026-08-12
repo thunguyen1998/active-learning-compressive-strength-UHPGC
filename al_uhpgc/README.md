@@ -1,173 +1,128 @@
-# Active Learning Framework for Compressive Strength Prediction of UHPGC
+# An Active Learning Framework for Modeling Compressive Strength of UHPG
 
-Official implementation for the manuscript:
+Reproducible code for:
 
-> **An Active Learning Framework for Modeling Compressive Strength of
-> Concrete: A case study on Ultra-high Performance Geopolymer**
->
-> DOI: [to be added upon publication]
+> Nguyen, H. A. T., Jeong, M., Yuk, S., Ahn, Y., Lee, H., Pham, D. H.
+> *An Active Learning Framework for Modeling Compressive Strength of Concrete:
+> A case study on Ultra-high Performance Geopolymer.*
+> Construction and Building Materials (2026).
 
----
+This repository consolidates the study's analysis code (previously split
+across several exploratory notebooks) into a single, clean, reproducible
+pipeline. Running `run_all.py` regenerates the data-driven **figures** and
+**tables** in the manuscript from the raw secondary and experimental
+datasets.
 
-## Overview
+## ⚠️ Data availability
 
-This repository benchmarks four active learning (AL) query strategies for
-predicting the compressive strength of ultra-high performance geopolymer
-concrete (UHPGC) using Gaussian Process Regression (GPR).
+This repository ships with the **secondary dataset only**
+(`data/secondary_data.xlsx`, 191 samples extracted from published
+literature). The **experimental (laboratory-generated) dataset** — 40
+in-house UHPG mixtures — **cannot be publicly shared** by the authors and is
+therefore **not included** in this Git repository (`data/experimental_data.xlsx`
+is listed in `.gitignore`).
 
-Given the high experimental cost of UHPGC specimens, AL intelligently
-selects the most informative samples to label at each iteration —
-minimising experimental effort while maximising model performance.
+To run the full pipeline (`run_all.py`) end-to-end yourself, you need to
+supply your own file at `data/experimental_data.xlsx`, in the same 13-feature
++ `CS` column format as `secondary_data.xlsx` (see Table 1/2 in the
+manuscript for the exact column definitions and units). Without it, any
+step that touches the experimental/candidate-pool/validation data
+(Sections 2a–4, i.e. everything except Table 1 and the secondary-dataset
+half of Figure 4) cannot be run.
 
-**Four strategies are compared:**
+If you only need the secondary-dataset description (Table 1), that part
+runs with no additional data.
 
-| Strategy    | Selection criterion                            |
-|-------------|------------------------------------------------|
-| Uncertainty | Highest GPR posterior standard deviation       |
-| Greedy X    | Max-min distance in feature space (diversity)  |
-| Greedy Y    | Largest deviation from labeled output mean     |
-| Random      | Uniform random selection (baseline)            |
+## What this reproduces
 
----
+| Manuscript item | Output |
+|---|---|
+| Table 1 — secondary dataset statistics | `tables/table1_secondary_dataset_stats.xlsx` |
+| Table 2 — experimental dataset statistics | `tables/table2_experimental_dataset_stats.xlsx` |
+| Figure 4 — distribution comparison | `figures/fig04_distributions_secondary_vs_experimental.png` |
+| Figure 5 — learning curve, no secondary data | `figures/fig05_learning_curve_no_secondary.png` |
+| Figure 6 — learning curve, with secondary data | `figures/fig06_learning_curve_with_secondary.png` |
+| Figure 7 — R²/RMSE at 5/15/30 queries | `figures/fig07_r2_rmse_5_15_30_queries.png` |
+| Table 4 / Figure 8 — Wilcoxon rank-biserial effect sizes | `tables/table4_wilcoxon_effect_sizes.xlsx`, `figures/fig08_rank_biserial_effect_sizes.png` |
+| Figure 9 — PCA / t-SNE of first 5 queries | `figures/fig09_pca_tsne_first5_queries.png` |
+| Figure 10 — sample-selection behavior | `figures/fig10_sample_selection_behavior.png` |
+| Table 5 — reliability of uncertainty acquisition | `tables/table5_uncertainty_reliability.xlsx` |
+| Figures 11–12 — query batch-size effects | `figures/fig11_batch_size_uncertainty.png`, `figures/fig12_batch_size_greedy_y.png` |
+| Figure 13 — SHAP summary | `figures/fig13_shap_summary.png` |
+| Figure 14 — PDP + ICE | `figures/fig14_pdp_ice_all_features.png` |
+| Figure 15 — clustered SHAP by binder system (one file per feature) | `figures/fig15/*.pdf` |
+| Figure 16 — SHAP waterfall (2 samples) | `figures/fig16_waterfall_sample1.png`, `fig16_waterfall_sample2.png` |
 
-## Requirements
+
+
+## Project layout
+
+```
+├── data/
+│   ├── secondary_data.xlsx        # 191 samples from published literature (included)
+│   └── experimental_data.xlsx     # 40 in-house lab samples (NOT included -- see above)
+├── src/
+│   ├── config.py                  # all manuscript parameters in one place
+│   ├── data_utils.py              # loading + seeded train/pool/val splits
+│   ├── gpr_model.py               # Rational-Quadratic + White-kernel GPR
+│   ├── query_strategies.py        # Uncertainty / Greedy X / Greedy Y / Random
+│   ├── al_engine.py               # the AL loop (with- and without-secondary modes)
+│   ├── stats_utils.py             # Wilcoxon effect sizes (Table 4), reliability metrics (Table 5)
+│   ├── carbon_time.py             # optional Table-6-style time/CO2/waste calculator (not run by default)
+│   ├── interpretation.py          # SHAP, PDP+ICE, clustered SHAP, waterfall
+│   └── plotting.py                # figure-drawing code (Table 1/2 stats + Fig. 4-12)
+├── run_all.py                     # orchestrates the pipeline (Tables 1/2/4/5, Figures 4-16)
+├── requirements.txt
+└── outputs/                       # created on first run
+    ├── figures/                   # PNG (+ fig15/ subfolder of per-feature PDFs)
+    └── tables/                    # XLSX (Tables 1, 2, 4, 5 only)
+```
+
+## Quick start
 
 ```bash
 pip install -r requirements.txt
+# place your own experimental_data.xlsx under data/ (see "Data availability" above)
+python run_all.py
 ```
 
-Tested on Python 3.10+.  Version-pinned dependencies are listed in
-`requirements.txt` to ensure reproducibility.
+This runs the manuscript's full settings (20 random seeds, 5 GPR optimizer
+restarts). On a laptop CPU this takes roughly 30–90 minutes because of the
+GPR refits (retrained from scratch at every AL iteration, as in the
+manuscript) across 20 seeds × 4 strategies × multiple configurations.
 
----
-
-## Data Availability
-
-| File | Status |
-|------|--------|
-| `data/2nd_data.xlsx` | ✅ Included — compiled from published literature |
-| `data/Origin_data.xlsx` | 🔒 Not included — original experimental data under access restriction |
-
-The **complete source code** is provided.  The pipeline is fully functional
-with any dataset that follows the column format described in `data/README.md`.
-
-To request access to `Origin_data.xlsx` for peer review or academic
-collaboration, please contact the corresponding author.
-
----
-
-## Usage
+For a fast sanity check (~2 minutes) that only verifies the pipeline runs
+end-to-end (results will look noisier — this is *not* meant to reproduce
+publication-quality figures):
 
 ```bash
-python main.py
+python run_all.py --quick
 ```
 
-The pipeline runs automatically in five phases:
-
-| Phase | Description |
-|-------|-------------|
-| 0 | Exploratory Data Analysis — statistics, outlier check |
-| 0b | Kernel selection — 5-fold CV comparison of 5 GPR kernels |
-| 1 | Main experiment: 20 seeds × 4 strategies × batch size 1 |
-| 2 | Wilcoxon signed-rank tests between all strategy pairs |
-| 3 | Batch-size sweep: {1, 2, 3, 5, 10} |
-| 4 | All figures (learning curves, PCA/t-SNE, SHAP ×4, PDP+ICE) |
-
-A full run log is saved to `outputs/run.log`.
-
-
----
-
-## Key Configuration
-
-All experiment settings are centralised in `config.py`:
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `N_SEEDS` | 20 | Number of random experiment seeds |
-| `BASE_SEED` | 42 | Base random seed |
-| `MAX_ITERS` | 30 | Maximum AL iterations per run |
-| `BATCH_SIZE` | 1 | Default samples queried per iteration |
-| `BATCH_SIZES` | [1,2,3,5,10] | Batch sizes for sweep experiment |
-| `VAL_SIZE` | 10 | Samples held out for validation (from Origin) |
-| `SEC_SPLIT` | 0.30 | Test fraction of Secondary dataset |
-| `N_RESTARTS` | 5 | GPR kernel optimizer restarts |
-| `EARLY_STOP_DELTA` | 1e-4 | Min mean ΔR² to continue AL loop |
-| `EARLY_STOP_PATIENCE` | 5 | Consecutive iterations below delta before stopping |
-
----
-
-## Preprocessing
-
-**Scaler: StandardScaler** (zero mean, unit variance) fitted exclusively on
-the secondary training split.
-
-StandardScaler is used in preference to MinMaxScaler because GPR kernels
-measure distances in feature space; zero-mean unit-variance features ensure
-that all features contribute proportionally to the kernel regardless of their
-physical scale (kg/m³, mol/L, days, …).
-
-**Leakage prevention — verified by assertion:**
-
-1. `Origin_data.xlsx` is split into **validation** and **pool** before the
-   scaler is fitted.
-2. StandardScaler is fit **exclusively** on the secondary training split.
-3. Validation and pool sets are only **transformed**, never used to fit the scaler.
-4. An `assert` in `make_splits()` verifies that X_train has column mean ≈ 0
-   and std ≈ 1 after scaling; if violated, an informative error is raised.
-5. Pool labels are revealed **one batch at a time** during the AL loop.
-
----
-
-## Kernel Selection
-
-`src/model.py::compare_kernels()` evaluates five kernels via 5-fold CV:
-
-- RationalQuadratic + WhiteKernel  *(used in paper)*
-- RBF + WhiteKernel
-- Matérn-1.5 + WhiteKernel
-- Matérn-2.5 + WhiteKernel
-- DotProduct + WhiteKernel
-
-Results are saved to `outputs/kernel_comparison.xlsx`.
-
----
-
-## Running Tests
+Or choose your own trade-off:
 
 ```bash
-pip install pytest
-python -m pytest tests/ -v
+python run_all.py --seeds 10 --restarts 2
 ```
 
-Tests cover: data splitting, no-leakage assertion, all four query strategies
-(contract + correctness), metric computation, model save/load, AL loop records,
-and early stopping logic.
+## Method summary
 
----
+* **Model**: Gaussian Process Regression with a Rational-Quadratic + White
+  kernel (Eq. 3–4), 5 random restarts of the log-marginal-likelihood
+  optimizer, retrained from scratch after every query.
+* **Data**: a 191-sample secondary dataset (70/30 train/test) used to
+  initialize the model, and a 40-sample experimental dataset split into a
+  30-sample candidate pool and a 10-sample hold-out validation set. All
+  splits and the `StandardScaler` are seeded and leakage-free (scaler fit
+  on the secondary training subset only).
+* **Query strategies**: Uncertainty (max predictive std), Greedy X
+  (feature-space diversity), Greedy Y (target-space diversity), Random —
+  see Eq. 5–7.
+* **Evaluation**: R² and RMSE on the secondary test set and the
+  experimental validation set, aggregated across 20 seeds.
+* **Interpretation**: SHAP + PDP/ICE on the Uncertainty-strategy model
+  (batch k=1) at the 5th query iteration, as used in the manuscript.
 
-## Project Structure
+## Citation
 
-```
-.
-├── config.py                  # All hyper-parameters and paths
-├── main.py                    # Entry point
-├── requirements.txt
-├── data/
-│   ├── README.md              # Column format specification
-│   ├── 2nd_data.xlsx          # Secondary dataset (included)
-│   └── Origin_data.xlsx       # Experimental dataset (NOT included)
-├── src/
-│   ├── data_loader.py         # Loading, EDA, StandardScaler splits
-│   ├── model.py               # GPR factory, kernel CV, metrics, persistence
-│   ├── strategies.py          # 4 AL query strategies
-│   ├── al_loop.py             # AL loop with early stopping & checkpointing
-│   ├── aggregation.py         # Mean/std summary, Wilcoxon tests
-│   └── plotting.py            # All figures (learning curves, SHAP, PDP+ICE)
-├── tests/
-│   ├── test_data_loader.py
-│   ├── test_strategies.py
-│   ├── test_model.py
-│   └── test_al_loop.py
-└── outputs/                   # Auto-created; all results saved here
-```
+If you use this code, please cite the original manuscript above.

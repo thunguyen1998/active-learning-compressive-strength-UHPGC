@@ -1,23 +1,9 @@
-# Python
 __pycache__/
-*.py[cod]
-*.pyo
-.pytest_cache/
-
-# Outputs
-outputs/*
-!outputs/.gitkeep
-
-# Data not included
-data/Origin_data.xlsx
-
-# IDE
-.vscode/
-.idea/
-
-# OS
+*.pyc
+outputs/
+.ipynb_checkpoints/
 .DS_Store
-Thumbs.db
 
-# Logs
-*.log
+# The experimental (laboratory) dataset cannot be publicly shared -- see README.
+# Only the secondary (literature-derived) dataset is committed to this repo.
+data/experimental_data.xlsx
